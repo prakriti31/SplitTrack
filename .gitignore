@@ -1,0 +1,72 @@
+# --- Environment / secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+secrets/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.coverage
+coverage.xml
+htmlcov/
+.venv/
+venv/
+env/
+
+# --- Node / Frontend ---
+node_modules/
+.pnpm-store/
+dist/
+.vite/
+.next/
+coverage/
+*.log
+
+# --- Docker ---
+*.dockerignore.bak
+
+# --- Terraform ---
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+!terraform/*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+
+# --- Kubernetes (sensitive) ---
+k8s/secrets/*.yaml
+!k8s/secrets/*.example.yaml
+kubeconfig
+*.kubeconfig
+
+# --- IDE / OS ---
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# --- Logs / tmp ---
+*.log
+logs/
+tmp/
+tracksplitai/

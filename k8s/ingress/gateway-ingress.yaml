@@ -1,0 +1,39 @@
+# Domains are templated via envsubst in CI. Set:
+#   API_HOST=api.<env>.tracksplitai.com
+#   APP_HOST=app.<env>.tracksplitai.com
+# locally:  API_HOST=api.localhost APP_HOST=app.localhost envsubst < this | kubectl apply -f -
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tracksplitai-ingress
+  namespace: tracksplitai
+  annotations:
+    kubernetes.io/ingress.class: "nginx"
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      add_header X-Robots-Tag "noindex, nofollow" always;
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  tls:
+    - hosts: ["${API_HOST}", "${APP_HOST}"]
+      secretName: tracksplitai-tls
+  rules:
+    - host: "${API_HOST}"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port: { number: 8000 }
+    - host: "${APP_HOST}"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port: { number: 3000 }

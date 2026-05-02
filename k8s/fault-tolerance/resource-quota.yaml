@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tracksplitai-quota
+  namespace: tracksplitai
+spec:
+  hard:
+    requests.cpu: "16"
+    requests.memory: 32Gi
+    limits.cpu: "40"
+    limits.memory: 80Gi
+    pods: "60"
+    persistentvolumeclaims: "20"
+    services: "30"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tracksplitai-limits
+  namespace: tracksplitai
+spec:
+  limits:
+    - type: Container
+      default:        { cpu: "500m", memory: "512Mi" }
+      defaultRequest: { cpu: "100m", memory: "128Mi" }
+      max:            { cpu: "4",    memory: "4Gi"   }

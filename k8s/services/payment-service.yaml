@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-service
+  namespace: tracksplitai
+spec:
+  type: ClusterIP
+  selector: { app: payment-service }
+  ports:
+    - port: 8005
+      targetPort: 8005
+      name: http

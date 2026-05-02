@@ -1,0 +1,41 @@
+# Helm values for kube-prometheus-stack.
+# Install: helm upgrade --install kps prometheus-community/kube-prometheus-stack -n monitoring --create-namespace -f values.yaml
+prometheus:
+  prometheusSpec:
+    retention: 15d
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    additionalScrapeConfigs:
+      - job_name: tracksplitai-pods
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: { names: [tracksplitai] }
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: "true"
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+
+grafana:
+  # Pull the admin password from a pre-existing Secret rather than baking it
+  # into values.yaml (`admin` was leaving the cluster's monitoring UI open to
+  # anyone who reached the Service). Generate the secret out-of-band:
+  #
+  #   kubectl create secret generic grafana-admin \
+  #     -n monitoring \
+  #     --from-literal=admin-user=admin \
+  #     --from-literal=admin-password="$(openssl rand -base64 32)"
+  #
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  defaultDashboardsEnabled: true

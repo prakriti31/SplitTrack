@@ -1,0 +1,90 @@
+# Default-deny + explicit allows.
+#
+# Egress: we deliberately allow 443/TCP to the public internet (with private
+# RFC1918 carve-outs) because Gemini, Stripe, ECR, and SMTP providers all
+# advertise DNS-based endpoints that change IP. To tighten further, run an
+# egress proxy (envoy/squid) and whitelist by SNI rather than IP — this is
+# tracked as a follow-up since per-IP allow lists for these vendors break
+# weekly when they rotate ranges.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny, namespace: tracksplitai }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-gateway-in, namespace: tracksplitai }
+spec:
+  podSelector: { matchLabels: { app: api-gateway } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+      ports:
+        - { protocol: TCP, port: 8000 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-ns-internal, namespace: tracksplitai }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-dns, namespace: tracksplitai }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# Only services that actually need outbound internet get HTTPS egress.
+# Internal-only services (analytics, expense, user) are blocked from the
+# public internet, so a compromised pod can't exfiltrate to attacker IPs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-https-egress-external-callers, namespace: tracksplitai }
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app, operator: In, values: [ai-categorization-service, payment-service, notification-service] }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 587 }   # SMTP submission
+---
+# Smtp 25 is intentionally NOT allowed — block spam relay attempts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-smtps-egress-notifications, namespace: tracksplitai }
+spec:
+  podSelector: { matchLabels: { app: notification-service } }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 465 }   # SMTPS

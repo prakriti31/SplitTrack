@@ -1,0 +1,41 @@
+# PodDisruptionBudgets — don't let voluntary disruptions (node drains, upgrades)
+# take more than 1 pod at a time per service.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: api-gateway-pdb, namespace: tracksplitai }
+spec: { minAvailable: 1, selector: { matchLabels: { app: api-gateway } } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: auth-service-pdb, namespace: tracksplitai }
+spec: { minAvailable: 1, selector: { matchLabels: { app: auth-service } } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: user-service-pdb, namespace: tracksplitai }
+spec: { minAvailable: 1, selector: { matchLabels: { app: user-service } } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: expense-service-pdb, namespace: tracksplitai }
+spec: { minAvailable: 1, selector: { matchLabels: { app: expense-service } } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: ai-categorization-service-pdb, namespace: tracksplitai }
+spec: { minAvailable: 1, selector: { matchLabels: { app: ai-categorization-service } } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: payment-service-pdb, namespace: tracksplitai }
+spec: { minAvailable: 1, selector: { matchLabels: { app: payment-service } } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: notification-service-pdb, namespace: tracksplitai }
+spec: { minAvailable: 1, selector: { matchLabels: { app: notification-service } } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: analytics-service-pdb, namespace: tracksplitai }
+spec: { minAvailable: 1, selector: { matchLabels: { app: analytics-service } } }

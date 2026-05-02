@@ -1,0 +1,184 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  AWS_REGION: us-east-1
+  CLUSTER: tracksplitai-eks
+  IMAGE_TAG: ${{ github.sha }}
+  COVERAGE_MIN: "70"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  lint-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service:
+          - api-gateway
+          - services/auth-service
+          - services/user-service
+          - services/expense-service
+          - services/ai-categorization-service
+          - services/payment-service
+          - services/notification-service
+          - services/analytics-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r ${{ matrix.service }}/requirements.txt pytest pytest-cov ruff
+      - run: ruff check ${{ matrix.service }}
+      - name: Run tests with coverage
+        run: |
+          PYTHONPATH=. pytest tests \
+            --cov=shared --cov=api-gateway --cov=services \
+            --cov-report=term-missing \
+            --cov-fail-under=${{ env.COVERAGE_MIN }} \
+            -q
+
+  # ---------------------------------------------------------------------------
+  security-scan:
+    runs-on: ubuntu-latest
+    needs: lint-test
+    steps:
+      - uses: actions/checkout@v4
+      # Filesystem scan — fail the build on MEDIUM+ to catch vulns earlier.
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          severity: MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      # Static config scan — IaC and Dockerfile misconfigs.
+      - name: Trivy config scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: config
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  # ---------------------------------------------------------------------------
+  manifest-validate:
+    runs-on: ubuntu-latest
+    needs: lint-test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kubeconform
+        run: |
+          curl -L https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz \
+            | tar xz && sudo mv kubeconform /usr/local/bin/
+      - name: Validate k8s manifests (skip envsubst placeholders)
+        run: |
+          # We expand ${VAR} placeholders to a literal so kubeconform doesn't choke.
+          for f in $(find k8s -name '*.yaml'); do
+            sed 's/\${[A-Z_]\+}/placeholder/g' "$f" | kubeconform -summary -strict -ignore-missing-schemas -
+          done
+      - name: kubesec scan deployments
+        run: |
+          docker run --rm -v $PWD/k8s:/k8s kubesec/kubesec:v2 scan /k8s/deployments/
+
+  # ---------------------------------------------------------------------------
+  build-push:
+    runs-on: ubuntu-latest
+    needs: [lint-test, security-scan, manifest-validate]
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - name: api-gateway
+            dockerfile: api-gateway/Dockerfile
+          - name: auth-service
+            dockerfile: services/auth-service/Dockerfile
+          - name: user-service
+            dockerfile: services/user-service/Dockerfile
+          - name: expense-service
+            dockerfile: services/expense-service/Dockerfile
+          - name: ai-categorization-service
+            dockerfile: services/ai-categorization-service/Dockerfile
+          - name: payment-service
+            dockerfile: services/payment-service/Dockerfile
+          - name: notification-service
+            dockerfile: services/notification-service/Dockerfile
+          - name: analytics-service
+            dockerfile: services/analytics-service/Dockerfile
+          - name: frontend
+            dockerfile: frontend/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/github-oidc-deployer
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/tracksplitai/${{ matrix.name }}:${{ env.IMAGE_TAG }}
+            ${{ steps.ecr.outputs.registry }}/tracksplitai/${{ matrix.name }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Scan the built image — surface base-image vulns before they go live.
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ steps.ecr.outputs.registry }}/tracksplitai/${{ matrix.name }}:${{ env.IMAGE_TAG }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  # ---------------------------------------------------------------------------
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build-push
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/github-oidc-deployer
+          aws-region: ${{ env.AWS_REGION }}
+      - run: aws eks update-kubeconfig --name ${{ env.CLUSTER }} --region ${{ env.AWS_REGION }}
+      - name: Render + apply manifests
+        env:
+          ECR_REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+          API_HOST: ${{ secrets.API_HOST }}
+          APP_HOST: ${{ secrets.APP_HOST }}
+        run: |
+          export IMAGE_TAG=${{ env.IMAGE_TAG }}
+          kubectl apply -f k8s/configmaps/
+          # Secrets must be present via External Secrets Operator (preferred)
+          # or sealed-secrets — never plain `kubectl apply` of a YAML.
+          for f in k8s/deployments/*.yaml; do envsubst < "$f" | kubectl apply -f -; done
+          kubectl apply -f k8s/services/
+          kubectl apply -f k8s/autoscaling/
+          for f in k8s/ingress/*.yaml; do envsubst < "$f" | kubectl apply -f -; done
+      - name: Wait for rollout
+        run: |
+          for d in api-gateway auth-service user-service expense-service \
+                   ai-categorization-service payment-service notification-service analytics-service; do
+            kubectl -n tracksplitai rollout status deploy/$d --timeout=300s
+          done
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          for d in api-gateway auth-service user-service expense-service \
+                   ai-categorization-service payment-service notification-service analytics-service; do
+            kubectl -n tracksplitai rollout undo deploy/$d || true
+          done
